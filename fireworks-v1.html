@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Canvas Firework Animation (Gravity Applied)</title>
+    <style>
+        /* Set the background and ensure canvas fills the viewport */
+        body {
+            margin: 0;
+            overflow: hidden; /* Prevents scrollbars from appearing */
+            background-color: #000011; /* Dark night sky color */
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+    </style>
+</head>
+<body >
+
+    <canvas id="fireworksCanvas"></canvas>
+
+    <script>
+        // ===================================================
+        // PHYSICS CONSTANTS
+        // ===================================================
+        const GRAVITY = 0.1; // Gravity pull (affects both shells and sparks)
+
+
+        // ===================================================
+        // Setup and Initialization
+        // ===================================================
+
+        const canvas = document.getElementById('fireworksCanvas');
+        const ctx = canvas.getContext('2d');
+
+        let fireworks = []; // Array to hold active firework shells (the rocket going up)
+        let particles = []; // Array to hold exploded sparks
+
+        // Set canvas dimensions to match the window size
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+
+        // Utility function to get a random color string (hex format)
+        function getRandomColor() {
+            const letters = '0123456789ABCDEF';
+            let color = '#';
+            for (let i = 0; i < 6; i++) {
+                color += letters[Math.floor(Math.random() * 16)];
+            }
+            return color;
+        }
+
+
+        // ===================================================
+        // Particle and Firework Classes
+        // ===================================================
+
+        /**
+         * Represents a single spark after an explosion.
+         */
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                // Random initial velocity for the 'explosion' spread
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 3 + 0.5;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.friction = 0.98; // Air resistance
+                this.gravity = GRAVITY;  // Use the global gravity constant
+                this.alpha = 1;      // Transparency for fading
+                this.decay = Math.random() * 0.02 + 0.01; // How fast it fades
+            }
+
+            update() {
+                // Apply physics (Gravity pulls down, increasing the Y component)
+                this.vy += this.gravity; 
+
+                // Slowing due to air resistance
+                this.vx *= this.friction;
+                this.vy *= this.friction;
+
+                // Update position
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                // Fade the particle over time
+                this.alpha -= this.decay;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 2, 0, Math.PI * 2); // Radius 2px
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        /**
+         * Represents the initial firework shell (the rocket going up).
+         */
+        class Firework {
+            constructor(startX, startY, targetX, targetY) {
+                this.x = startX;
+                this.y = startY;
+                this.targetX = targetX;
+                this.targetY = targetY;
+
+                // Calculate initial vector towards the target for a strong launch push
+                const dx = targetX - startX;
+                const dy = targetY - startY;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                // Initial velocity is calculated based on the goal, but gravity will modify it immediately
+                this.speed = 10; // Base speed multiplier
+                this.vx = (dx / distance) * this.speed;
+                this.vy = (dy / distance) * this.speed;
+
+                this.color = getRandomColor();
+                this.exploded = false;
+            }
+
+            update() {
+                if (this.exploded) return false; 
+
+                // --- PHYSICS UPDATE ---
+                // 1. Apply Gravity: This pulls the shell down, slowing its ascent and eventually pulling it back down.
+                this.vy += GRAVITY; 
+
+                // 2. Update Position using current velocity
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // --- EXPLOSION CHECK ---
+                // Check if the firework has passed or reached its target Y-coordinate (or is near it)
+                const distanceToTarget = Math.sqrt(Math.pow(this.targetX - this.x, 2) + Math.pow(this.targetY - this.y, 2));
+
+                // Explode if it gets close to the intended target OR if gravity pulls it far below the target (safety check)
+                if (distanceToTarget < 15 || this.vy > 3 && this.y > this.targetY + 50 ) { 
+                    this.explode();
+                    return false; // Signal that this firework should be removed after explosion
+                }
+                // --- END PHYSICS UPDATE ---
+
+                return true; // Signal to keep animating
+            }
+
+            draw() {
+                if (this.exploded) return;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 3, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+            }
+
+            /**
+             * Creates a burst of many particles at the current location.
+             */
+            explode() {
+                const count = 75 + Math.floor(Math.random() * 75); // 75 to 150 sparks
+                for (let i = 0; i < count; i++) {
+                    particles.push(new Particle(this.x, this.y, this.color));
+                }
+            }
+        }
+
+
+        // ===================================================
+        // Main Animation Loop and Logic
+        // ===================================================
+
+        /**
+         * The core animation function called repeatedly by requestAnimationFrame.
+         */
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // 1. Drawing the background (creates a trailing effect)
+            ctx.fillStyle = 'rgba(0, 0, 17, 0.2)'; // Dark blue, low opacity trail fade
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // --- Firework Shells Update & Drawing ---
+            for (let i = fireworks.length - 1; i >= 0; i--) {
+                const firework = fireworks[i];
+                if (!firework.update()) {
+                    // If update returns false, the firework exploded and should be removed
+                    fireworks.splice(i, 1);
+                    continue;
+                }
+                firework.draw();
+            }
+
+            // --- Particles Update & Drawing ---
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const particle = particles[i];
+                particle.update();
+                particle.draw();
+
+                // Remove dead/faded particles
+                if (particle.alpha <= particle.decay) {
+                    particles.splice(i, 1);
+                }
+            }
+
+             // Logic to keep the show going: Launch a firework randomly if none are active or few are active.
+            if (fireworks.length < 2 && particles.length === 0 && Math.random() < 0.05) {
+                 launchFirework();
+            }
+        }
+
+
+        /**
+         * Launches a new random firework from the bottom center of the screen.
+         */
+        function launchFirework() {
+            // Start position: Bottom edge, randomized X
+            const startX = Math.random() * canvas.width;
+            const startY = canvas.height + 10; // Just below the visible area
+
+            // Target position: Random location in the upper half of the screen
+            const targetX = Math.random() * 0.6 * canvas.width + (canvas.width * 0.2); 
+            const targetY = Math.random() * 0.4 * canvas.height; // Upper half of the screen
+
+            fireworks.push(new Firework(startX, startY, targetX, targetY));
+        }
+
+        // Start the animation loop immediately
+        animate();
+
+        // Launch the first firework after a short delay to show it working
+        setTimeout(() => {
+             launchFirework();
+        }, 500);
+
+    </script>
+</body>
+</html>

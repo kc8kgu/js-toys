@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>Fireworks Animation</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #000000; /* Ensure body background is black */
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100vh;
+        }
+
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            font-family: Arial, sans-serif;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 10px 15px;
+            border-radius: 8px;
+        }
+    </style>
+</head>
+<body >
+    <canvas id="fireworksCanvas"></canvas>
+    <div class="controls">Click or press SPACE to launch more fireworks! (Angle: π/2 ± 15 degrees)</div>
+
+<script>
+// ============ FIREWORKS ENGINE ============
+const canvas = document.getElementById('fireworksCanvas');
+const ctx = canvas.getContext('2d');
+
+let width, height;
+let particles = [];
+let rockets = [];
+let lastLaunchTime = 0;
+let frameCount = 0;
+
+// ============ CONFIGURATION (Centralized Constants) ============
+const config = {
+    gravity: 0.15,           // Gravity affects both rocket and particle
+    frictionRocket: 0.98,    // Friction for rockets
+    frictionParticle: 0.97, // Slightly lower friction for particles
+    explosionCount: 90,      // Number of fragments in a burst
+    rocketSpeed: 20,         // Launch speed (velocity)
+    autoLaunchRate: 1000,    // Auto launch rate in ms
+    minVelocityMagnitude: 2.5 // Rockets explode when their downward velocity magnitude reaches this threshold (pixels/frame)
+};
+
+// ============ COLORS ============
+const colors = [
+    '#FF6B6B', '#4ECDC4', '#45B7D1', 
+    '#96CEB4', '#FFEAA7', '#DDAADD', 
+    '#FFD3B6', '#FFFFF0'
+];
+
+// ============ RESIZE HANDLER ============
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ============ UTILITY FUNCTIONS ============
+function randomColor() {
+    return colors[Math.floor(Math.random() * colors.length)];
+}
+
+function randomRange(min, max) {
+    return Math.random() * (max - min) + min;
+}
+
+// ============ ROCKET CLASS ============
+class Rocket {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        
+        const angleVariation = Math.PI / 6; // 15 degrees in radians
+        const minAngle = Math.PI / 2 - angleVariation;   
+        const maxAngle = Math.PI / 2 + angleVariation;   
+        this.angle = randomRange(minAngle, maxAngle);
+        
+        const velocity = config.rocketSpeed;
+        this.vx = Math.cos(this.angle) * velocity;
+        // Negative sine means going up (Y=0 is top of canvas)
+        this.vy = -Math.sin(this.angle) * velocity; 
+        
+        this.active = true;
+        this.exploded = false;
+
+        // NEW: Decide the explosion trigger velocity at creation
+        // This will be a downward velocity (positive vy) between 1 and 3
+        this.explosionThreshold = randomRange(2.73, 3.5);
+    }
+
+    update() {
+        if (!this.active) return false;
+        
+        // Apply gravity during flight
+        this.vy += config.gravity; 
+        
+        this.x += this.vx;
+        this.y += this.vy;
+        
+        // Apply friction during flight
+        this.vx *= config.frictionRocket;
+        this.vy *= config.frictionRocket;
+        
+        let isActive = true;
+
+        // MODIFIED: Trigger explosion when downward velocity (vy) 
+        // reaches the pre-determined threshold.
+        if (!this.exploded && this.vy >= this.explosionThreshold) { 
+             explode(this.x, this.y); 
+             this.active = false;    
+             this.exploded = true;   
+        }
+
+        return isActive;
+    }
+
+    draw(ctx) {
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, 2, 0, Math.PI * 2);
+        ctx.fillStyle = '#FFF';
+        ctx.fill();
+    }
+}
+
+
+// ============ PARTICLE CLASS (EXPLOSION) ============
+class Particle {
+    constructor(x, y, vx, vy, color) {
+        this.x = x;
+        this.y = y;
+        this.vx = vx;
+        this.vy = vy;
+        this.color = color;
+        this.alpha = 1;
+        this.life = 1.0;
+        this.decay = randomRange(0.015, 0.03);
+    }
+
+    update() {
+        this.x += this.vx;
+        this.y += this.vy;
+        
+        // Gravity on particles (using the same gravity constant)
+        this.vy += config.gravity * 2; 
+        
+        // Apply particle-specific friction
+        this.vx *= config.frictionParticle;
+        this.vy *= config.frictionParticle;
+        
+        // Decay logic remains the same
+        this.alpha -= this.decay;
+        this.life -= this.decay;
+
+        return this.alpha > 0 && this.life > 0;
+    }
+
+    /*
+    draw(ctx) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, this.alpha);
+        ctx.fillStyle = this.color;
+        ctx.beginPath();
+        const size = randomRange(1.5, 3.5);
+        ctx.arc(this.x, this.y, size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+    */
+
+    draw(ctx) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, this.alpha);
+        ctx.fillStyle = this.color;
+        ctx.beginPath();
+
+        // --- THE FIX: Multiply size by alpha ---
+        // As alpha approaches 0, the radius also approaches 0.
+        const baseSize = randomRange(1.5, 3.5);
+        const size = baseSize * this.alpha; 
+        
+        ctx.arc(this.x, this.y, size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+// ============ FIREWORK EXPLOSION FUNCTION ============
+function explode(x, y) {
+    for (let i = 0; i < config.explosionCount; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = randomRange(3, 7);
+        const vx = Math.cos(angle) * speed;
+        // Note: Using Math.sin here is correct as we want positive Y velocity (downwards)
+        const vy = Math.sin(angle) * speed; 
+        particles.push(new Particle(x, y, vx, vy, randomColor()));
+    }
+}
+
+// ============ MAIN LOOP & EVENT HANDLING ============
+function launchRocket() {
+    // Launch from bottom center with random angle (π/2 ± 1/6 radians)
+    const x = width / 2;
+    const y = height * 0.85; // Near bottom
+    
+    rockets.push(new Rocket(x, y));
+}
+
+function animate() {
+    // --- UPDATED BACKGROUND CLEARING ---
+    // Instead of destination-over, we use source-over to draw a semi-transparent 
+    // black layer OVER the previous frame. This creates the "fading" effect.
+    ctx.globalCompositeOperation = 'source-over'; 
+    
+    // 0.6 alpha: value 1 × 0.4 = 0.4 → rounds to 0, so canvas genuinely reaches pure black.
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.fillRect(0, 0, width, height);
+
+    // Safety net: every 30 frames snap any stuck near-black pixels to true black.
+    frameCount++;
+    if (frameCount % 30 === 0) {
+        const imageData = ctx.getImageData(0, 0, width, height);
+        const d = imageData.data;
+        for (let i = 0; i < d.length; i += 4) {
+            if (d[i] < 6 && d[i+1] < 6 && d[i+2] < 6) {
+                d[i] = d[i+1] = d[i+2] = d[i+3] = 0;
+            }
+        }
+        ctx.putImageData(imageData, 0, 0);
+    }
+
+    // ... (rest of the function stays the same)
+    // Draw and update rockets
+    for (let i = rockets.length - 1; i >= 0; i--) {
+        const active = rockets[i].update();
+        rockets[i].draw(ctx);
+        if (!active) { 
+            rockets.splice(i, 1);
+        }
+    }
+
+    // Draw and update explosion particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const alive = particles[i].update();
+        if (alive) {
+            particles[i].draw(ctx);
+        } else {
+            // Erase accumulated glow at the particle's last position
+            ctx.save();
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.beginPath();
+            ctx.arc(particles[i].x, particles[i].y, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+            particles.splice(i, 1);
+        }
+    }
+
+    const currentTime = performance.now(); 
+    if (currentTime - lastLaunchTime > config.autoLaunchRate) {
+        launchRocket();
+        lastLaunchTime = currentTime;
+    }
+
+    requestAnimationFrame(animate);
+}
+
+
+
+// ============ INTERACTION HANDLING ============
+canvas.addEventListener('click', (e) => {
+    launchRocket();
+});
+
+window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') launchRocket();
+});
+
+// ============ START ANIMATION ============
+animate();
+</script>
+</body >
+</html>
